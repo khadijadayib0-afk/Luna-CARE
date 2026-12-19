@@ -27,7 +27,44 @@ log "LUNA CARE Vercel build started"
 log "Project root: ${PROJECT_ROOT}"
 log "Running as: $(id -un 2>/dev/null || echo unknown) (uid $(id -u))"
 
-[ -f pubspec.yaml ] || fail "pubspec.yaml not found in ${PROJECT_ROOT}. Set Vercel Root Directory to the folder containing pubspec.yaml."
+# --- 0. Locate the Flutter app (folder with pubspec.yaml AND lib/main.dart) --
+show_layout() {
+  echo "----- Files at ${PROJECT_ROOT} -----" >&2
+  ls -la "${PROJECT_ROOT}" >&2 || true
+  echo "----- lib/ folder -----" >&2
+  ls -la "${PROJECT_ROOT}/lib" >&2 2>/dev/null || echo "(no lib/ folder here)" >&2
+  echo "----- Every pubspec.yaml / main.dart found (any letter case) -----" >&2
+  find "${PROJECT_ROOT}" -maxdepth 6 \( -path '*/build' -o -path '*/.dart_tool' -o -path '*/.git' \) -prune \
+       -o \( -iname pubspec.yaml -o -iname main.dart \) -print >&2 || true
+  if git -C "${PROJECT_ROOT}" rev-parse >/dev/null 2>&1; then
+    echo "----- Dart files tracked by git -----" >&2
+    git -C "${PROJECT_ROOT}" ls-files '*.dart' | head -50 >&2 || true
+  fi
+  echo "-----------------------------------------------------------------" >&2
+}
+
+APP_DIR=""
+if [ -f "${PROJECT_ROOT}/pubspec.yaml" ] && [ -f "${PROJECT_ROOT}/lib/main.dart" ]; then
+  APP_DIR="${PROJECT_ROOT}"
+else
+  # Look for a nested Flutter app, e.g. repo/luna_care/pubspec.yaml.
+  while IFS= read -r spec; do
+    dir="$(dirname "$spec")"
+    if [ -f "$dir/lib/main.dart" ]; then APP_DIR="$dir"; break; fi
+  done < <(find "${PROJECT_ROOT}" -mindepth 2 -maxdepth 5 \
+             \( -path '*/build' -o -path '*/.dart_tool' -o -path '*/.git' \) -prune \
+             -o -name pubspec.yaml -print 2>/dev/null | sort)
+fi
+
+if [ -z "${APP_DIR}" ]; then
+  show_layout
+  if [ -f "${PROJECT_ROOT}/pubspec.yaml" ]; then
+    fail "pubspec.yaml is in ${PROJECT_ROOT} but lib/main.dart is not. The lib/ folder (with main.dart in lower case) is missing from the uploaded repository - see the file listing above."
+  fi
+  fail "No folder containing both pubspec.yaml and lib/main.dart was found under ${PROJECT_ROOT}. See the file listing above."
+fi
+log "Flutter app directory: ${APP_DIR}"
+cd "${APP_DIR}"
 
 # --- 1. Tools Flutter needs -----------------------------------------------
 # git:   install Flutter + Flutter's own version checks
@@ -104,4 +141,13 @@ done
 [ -d build/web/assets ] || fail "build/web/assets is missing"
 grep -q 'luna-care-9aa2c' build/web/main.dart.js \
   || echo "WARNING: Firebase project id not found in main.dart.js" >&2
-log "SUCCESS: Flutter Web output is in build/web"
+
+# Vercel's Output Directory is build/web relative to the Root Directory.
+# If the app was in a subfolder, copy its output there.
+if [ "${APP_DIR}" != "${PROJECT_ROOT}" ]; then
+  log "Copying ${APP_DIR}/build/web to ${PROJECT_ROOT}/build/web"
+  rm -rf "${PROJECT_ROOT}/build/web"
+  mkdir -p "${PROJECT_ROOT}/build"
+  cp -R "${APP_DIR}/build/web" "${PROJECT_ROOT}/build/web"
+fi
+log "SUCCESS: Flutter Web output is in ${PROJECT_ROOT}/build/web"
