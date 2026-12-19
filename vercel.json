@@ -1,7 +1,7 @@
 {
-  "buildCommand": "sh scripts/vercel-build.sh",
+  "buildCommand": "sh vercel-build.sh",
   "outputDirectory": "build/web",
-  "installCommand": "echo 'Flutter dependencies are installed by scripts/vercel-build.sh'",
+  "installCommand": "echo 'Dependencies are installed by vercel-build.sh'",
   "rewrites": [
     {
       "source": "/(.*)",
